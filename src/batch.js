@@ -20,12 +20,23 @@ const FATAL_CODES = new Set([130429, 131048, 131056, 131049, 131047, 190]); // r
 function pickLeads(rows, { limit, only, retryFailed, force }, now = Date.now()) {
   const onlySet = only ? new Set(only.map(normalizePhone)) : null;
   const picked = [];
-  const skipped = { invalid: 0, optedOut: 0, alreadySent: 0, failed: 0, cooldown: 0 };
+  const skipped = { invalid: 0, optedOut: 0, alreadySent: 0, failed: 0, cooldown: 0, duplicate: 0 };
+  // The same phone can appear in several rows. Opt-out and "already messaged" apply to the person, not the row.
+  const optedOutPhones = new Set();
+  const sentPhones = new Set();
+  const pickedPhones = new Set();
+  for (const r of rows) {
+    const p = normalizePhone(r.data.phone);
+    if (!p) continue;
+    if (isYes(r.data.do_not_contact) || r.data.status === 'opted_out') optedOutPhones.add(p);
+    if (r.data.sent_at) sentPhones.add(p);
+  }
   for (const row of rows) {
     const phone = normalizePhone(row.data.phone);
     if (onlySet && !onlySet.has(phone)) continue;
     if (!isValidPhone(phone)) { skipped.invalid += 1; continue; }
-    if (isYes(row.data.do_not_contact) || row.data.status === 'opted_out') { skipped.optedOut += 1; continue; }
+    if (isYes(row.data.do_not_contact) || row.data.status === 'opted_out' || optedOutPhones.has(phone)) { skipped.optedOut += 1; continue; }
+    if (pickedPhones.has(phone)) { skipped.duplicate += 1; continue; }
     // Protect the number: never re-message someone Meta capped (error 131049 = per-user marketing
     // cap, wait 24h), and never double-send a test number within 15 minutes. Other failures
     // (e.g. 131042 payment) are ours to fix, so those can be retried after the 15 min window.
@@ -37,8 +48,10 @@ function pickLeads(rows, { limit, only, retryFailed, force }, now = Date.now()) 
     }
     if (!onlySet) {
       if (row.data.sent_at) { skipped.alreadySent += 1; continue; }
+      if (sentPhones.has(phone)) { skipped.duplicate += 1; continue; } // another row for this person was already messaged
       if (row.data.status === 'failed' && !retryFailed) { skipped.failed += 1; continue; }
     }
+    pickedPhones.add(phone);
     picked.push({ row, phone });
     if (picked.length >= limit) break;
   }

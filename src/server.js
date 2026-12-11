@@ -31,7 +31,8 @@ function appendLine(existing, line) {
 async function handleStatus(s) {
   const phone = normalizePhone(s.recipient_id);
   store.log('status', phone, s.status, s.id, s.errors ? JSON.stringify(s.errors) : '');
-  const row = await store.find(phone);
+  // match by message id first: the same phone can sit in two rows, and the status belongs to the row that was sent
+  const row = store.byWamid.get(s.id) || await store.find(phone);
   if (!row) return;
   const when = fmtTime(Number(s.timestamp) * 1000);
   const fields = {};

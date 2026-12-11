@@ -143,6 +143,7 @@ class LeadStore {
     this.headers = [];
     this.rows = [];
     this.byPhone = new Map();
+    this.byWamid = new Map(); // message id -> the exact row it was sent to (phones can repeat in the sheet)
     this.pending = new Map(); // rowNumber -> { column: value }
     this.logBuffer = [];
     this.lastLoad = 0;
@@ -159,12 +160,14 @@ class LeadStore {
     if (!this.headers.includes('phone')) throw new Error('Leads tab needs a "phone" column');
     this.rows = [];
     this.byPhone = new Map();
+    this.byWamid = new Map();
     values.slice(1).forEach((line, i) => {
       const data = {};
       this.headers.forEach((h, idx) => { data[h] = line[idx] === undefined ? '' : String(line[idx]); });
       const row = { rowNumber: i + 2, data };
       const overlay = this.pending.get(row.rowNumber);
       if (overlay) Object.assign(row.data, overlay);
+      if (row.data.wamid) this.byWamid.set(row.data.wamid, row);
       this.rows.push(row);
       const phone = normalizePhone(data.phone);
       if (phone && !this.byPhone.has(phone)) this.byPhone.set(phone, row);
@@ -195,6 +198,7 @@ class LeadStore {
       clean[key] = value === undefined || value === null ? '' : String(value);
     }
     Object.assign(row.data, clean);
+    if (clean.wamid) this.byWamid.set(clean.wamid, row);
     this.pending.set(row.rowNumber, { ...(this.pending.get(row.rowNumber) || {}), ...clean });
     this.scheduleFlush();
   }

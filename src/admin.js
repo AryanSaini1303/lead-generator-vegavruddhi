@@ -55,7 +55,7 @@ const progressLine = () => (state.progress ? `${state.progress.done}/${state.pro
 function skippedLine(skipped) {
   const parts = [
     [skipped.optedOut, 'opted out'], [skipped.alreadySent, 'already sent'], [skipped.invalid, 'invalid number'],
-    [skipped.failed, 'failed before'], [skipped.cooldown, 'cooling down'],
+    [skipped.failed, 'failed before'], [skipped.cooldown, 'cooling down'], [skipped.duplicate, 'duplicate number'],
   ].filter(([n]) => n > 0).map(([n, label]) => `${n} ${label}`);
   return parts.length ? `Skipped while picking: ${parts.join(', ')}` : '';
 }

@@ -104,6 +104,13 @@ const rowOf = (phone) => store.byPhone.get(phone).data;
   store.update(refusedRow, { status: 'failed', error: '131042: Business eligibility payment issue' });
   const payFail = pickLeads(store.rows, { limit: 10, only: ['9123456780'] }, Date.UTC(2020, 10, 15, 5, 0, 0) + 3600e3);
   assert.strictEqual(payFail.picked.length, 1, 'payment failures can be retried');
+  // the same person in two rows: opt-out and "already sent" apply to the person, and only one row is picked
+  const dupOptOut = [{ data: { phone: '9111111111', do_not_contact: 'yes' } }, { data: { phone: '+91 91111 11111' } }];
+  assert.strictEqual(pickLeads(dupOptOut, { limit: 5 }).picked.length, 0, 'opt-out covers every row of that number');
+  const dupSent = [{ data: { phone: '9222222222', sent_at: '17/11/2026, 10:00:00' } }, { data: { phone: '+91 92222 22222' } }, { data: { phone: '9333333333' } }, { data: { phone: '91 93333 33333' } }];
+  const dupPick = pickLeads(dupSent, { limit: 5 });
+  assert.deepStrictEqual(dupPick.picked.map((p) => p.phone), ['919333333333']);
+  assert.strictEqual(dupPick.skipped.duplicate, 2);
   store.update(refusedRow, { status: 'sent', error: '' });
 
   // status webhooks, including out-of-order delivery
@@ -195,6 +202,7 @@ const rowOf = (phone) => store.byPhone.get(phone).data;
   const A = '919000000009'; // admin who is not in the sheet
   const B = '919000000020'; // admin who is also a lead
   for (let i = 11; i <= 20; i += 1) backend.tabs.Leads.push([`90000000${i}`, `Lead ${i}`, 'City']);
+  backend.tabs.Leads.push(['+91 90000 00012', 'Lead 12 duplicate', 'City']); // same person as Lead 12, a second row
   await store.drain();
   await store.load();
   const sentCount = () => store.rows.filter((r) => r.data.phone.startsWith('90000000') && r.data.sent_at).length;
@@ -270,6 +278,17 @@ const rowOf = (phone) => store.byPhone.get(phone).data;
   assert(!rowOf(B).reply_text.includes('stop'));
   await say(B, 'band karo');
   assert.strictEqual(rowOf(B).do_not_contact, 'yes', 'Hindi opt-out text still works for an admin lead');
+
+  // the duplicate row was never messaged, and a status goes to the row that was sent (matched by message id)
+  const dupRow = store.rows.find((r) => r.data.name === 'Lead 12 duplicate');
+  assert(!dupRow.data.sent_at, 'a second row for the same number must not be messaged again');
+  const origRow = store.byPhone.get('919000000012');
+  assert(origRow.data.sent_at, 'original row for that number was sent');
+  store.update(dupRow, { wamid: 'wamid.DUP', sent_at: '28/11/2026, 16:50:20' });
+  await processPayload({ entry: [{ changes: [{ field: 'messages', value: { metadata: { phone_number_id: '111' }, statuses: [{ id: 'wamid.DUP', status: 'failed', timestamp: '1700000200', recipient_id: '919000000012', errors: [{ code: 131026, title: 'Message undeliverable' }] }] } }] }] });
+  assert.strictEqual(dupRow.data.status, 'failed', 'status lands on the row that owns the message id');
+  assert(dupRow.data.error.startsWith('131026'));
+  assert.notStrictEqual(origRow.data.status, 'failed', 'the other row for that number is untouched');
 
   await store.drain();
   assert(backend.tabs.Log.some((r) => r[1] === 'admin'), 'admin commands are logged');
